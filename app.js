@@ -2,8 +2,36 @@
   'use strict';
 
   // ---------- Utilities ----------
+  const STORAGE_KEY = 'todo_tasks_v1';
+
   function generateId() {
     return 'task_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+  }
+
+  function loadTasks() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((item) => item && typeof item === 'object')
+        .map((item, index) => ({
+          id: typeof item.id === 'string' ? item.id : generateId(),
+          title: typeof item.title === 'string' ? item.title : '',
+          date: typeof item.date === 'string' ? item.date : '',
+          completed: Boolean(item.completed),
+          order: typeof item.order === 'number' ? item.order : index,
+        }))
+        .sort((a, b) => a.order - b.order)
+        .map((item, index) => ({ ...item, order: index }));
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveTasks() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
   }
 
   function createElement(tag, className, text) {
@@ -61,7 +89,7 @@
   }
 
   // ---------- State ----------
-  let tasks = [];
+  let tasks = loadTasks();
   let filterStatus = 'all'; // all | active | completed
   let sortBy = 'manual'; // manual | date-asc | date-desc
   let searchQuery = '';
@@ -122,6 +150,7 @@
       completed: false,
       order: tasks.length,
     });
+    saveTasks();
     render();
     return true;
   }
@@ -132,6 +161,7 @@
     tasks.forEach((task, index) => {
       task.order = index;
     });
+    saveTasks();
     render();
   }
 
@@ -139,6 +169,7 @@
     const task = tasks.find((t) => t.id === id);
     if (!task) return;
     task.completed = !task.completed;
+    saveTasks();
     render();
   }
 
@@ -160,6 +191,7 @@
     task.title = trimmed;
     task.date = newDate || '';
     editingId = null;
+    saveTasks();
     render();
     return true;
   }
@@ -435,7 +467,7 @@
     const footer = createElement(
       'footer',
       'footer',
-      'Этап 4 — сортировка по дате, фильтрация по статусу и поиск по названию.'
+      'Этап 5 — задачи сохраняются в localStorage и восстанавливаются при загрузке страницы.'
     );
 
     main.append(formSection, controlsSection, listSection);
