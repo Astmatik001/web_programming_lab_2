@@ -218,7 +218,7 @@ body {
   align-items: flex-start;
   gap: 12px;
   padding: 14px;
-  border: 1px solid #6fa6ff;
+  border: 1px solid #aeaeae;
   transition: box-shadow var(--transition), border-color var(--transition),
     background-color var(--transition), opacity var(--transition);
 }

@@ -1,6 +1,11 @@
 (() => {
   'use strict';
 
+  // ---------- Utilities ----------
+  function generateId() {
+    return 'task_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+  }
+
   function createElement(tag, className, text) {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -47,31 +52,83 @@
     return `${day}.${month}.${year}`;
   }
 
-  // ---------- Static task (layout demo) ----------
-  function createStaticTask({ title, date, completed, overdue }) {
+  function isOverdue(dateStr, completed) {
+    if (!dateStr || completed) return false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const due = new Date(dateStr + 'T00:00:00');
+    return due < today;
+  }
+
+  // ---------- State ----------
+  let tasks = [];
+
+  // ---------- DOM references ----------
+  let listEl;
+  let counterEl;
+  let titleInput;
+  let dateInput;
+
+  // ---------- Core logic ----------
+  function addTask(title, date) {
+    const trimmed = title.trim();
+    if (!trimmed) return false;
+    tasks.push({
+      id: generateId(),
+      title: trimmed,
+      date: date || '',
+      completed: false,
+      order: tasks.length,
+    });
+    render();
+    return true;
+  }
+
+  function deleteTask(id) {
+    tasks = tasks.filter((t) => t.id !== id);
+    tasks.forEach((task, index) => {
+      task.order = index;
+    });
+    render();
+  }
+
+  // ---------- Rendering ----------
+  function render() {
+    renderList();
+    renderCounter();
+  }
+
+  function renderCounter() {
+    const total = tasks.length;
+    const completed = tasks.filter((t) => t.completed).length;
+    counterEl.textContent = `Показано: ${total} из ${total} | Активных: ${total - completed} | Выполнено: ${completed}`;
+  }
+
+  function renderList() {
+    listEl.innerHTML = '';
+
+    if (tasks.length === 0) {
+      listEl.append(createElement('li', 'task-list__empty', 'Список задач пуст. Добавьте первую задачу.'));
+      return;
+    }
+
+    tasks.forEach((task) => {
+      listEl.append(createTaskItem(task));
+    });
+  }
+
+  function createTaskItem(task) {
     const li = createElement('li', 'task');
-    if (completed) li.classList.add('task--completed');
-
-    const handle = createElement('button', 'task__drag-handle', '⋮⋮');
-    handle.type = 'button';
-    handle.disabled = true;
-    handle.setAttribute('aria-label', 'Перетащить задачу');
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.className = 'task__checkbox';
-    checkbox.checked = completed;
-    checkbox.disabled = true;
-    checkbox.setAttribute('aria-label', 'Отметить задачу как выполненную');
+    li.dataset.id = task.id;
 
     const content = createElement('div', 'task__content');
-    const titleEl = createElement('p', 'task__title', title);
+    const title = createElement('p', 'task__title', task.title);
     const meta = createElement('div', 'task__meta');
 
     const dateSpan = createElement('span', 'task__date');
-    if (date) {
-      dateSpan.textContent = `Срок: ${formatDate(date)}`;
-      if (overdue) {
+    if (task.date) {
+      dateSpan.textContent = `Срок: ${formatDate(task.date)}`;
+      if (isOverdue(task.date, task.completed)) {
         dateSpan.classList.add('task__date--overdue');
         dateSpan.textContent += ' (просрочено)';
       }
@@ -81,28 +138,20 @@
     }
     meta.append(dateSpan);
 
-    if (completed) {
-      meta.append(createElement('span', 'task__badge', 'Выполнено'));
-    }
-
-    content.append(titleEl, meta);
+    content.append(title, meta);
 
     const actions = createElement('div', 'task__actions');
-    const editBtn = createElement('button', 'btn btn--secondary btn--small', 'Редактировать');
-    editBtn.type = 'button';
-    editBtn.disabled = true;
     const deleteBtn = createElement('button', 'btn btn--danger btn--small', 'Удалить');
     deleteBtn.type = 'button';
-    deleteBtn.disabled = true;
-    actions.append(editBtn, deleteBtn);
+    deleteBtn.addEventListener('click', () => deleteTask(task.id));
+    actions.append(deleteBtn);
 
-    li.append(handle, checkbox, content, actions);
+    li.append(content, actions);
     return li;
   }
 
   // ---------- Page building ----------
   function buildPage() {
-    // Inject stylesheet (HTML keeps only base skeleton + script connection).
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = 'style.css';
@@ -118,14 +167,13 @@
 
     const main = createElement('main', 'main');
 
-    // Add form section (disabled on layout stage)
+    // Add form section
     const formSection = createElement('section', 'card');
     formSection.setAttribute('aria-labelledby', 'add-task-title');
     const formTitle = createElement('h2', 'section-title', 'Новая задача');
     formTitle.id = 'add-task-title';
 
     const form = createElement('form', 'todo-form');
-    form.addEventListener('submit', (e) => e.preventDefault());
 
     const titleField = createLabeledInput({
       id: 'task-title',
@@ -135,7 +183,8 @@
       placeholder: 'Например: Подготовить отчёт',
       required: true,
     });
-    titleField.input.disabled = true;
+    titleInput = titleField.input;
+    titleInput.setAttribute('maxlength', '120');
 
     const dateField = createLabeledInput({
       id: 'task-date',
@@ -143,16 +192,27 @@
       type: 'date',
       value: '',
     });
-    dateField.input.disabled = true;
+    dateInput = dateField.input;
 
     const submitBtn = createElement('button', 'btn btn--primary todo-form__submit', 'Добавить задачу');
     submitBtn.type = 'submit';
-    submitBtn.disabled = true;
 
     form.append(titleField.wrapper, dateField.wrapper, submitBtn);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ok = addTask(titleInput.value, dateInput.value);
+      if (!ok) {
+        titleInput.focus();
+        return;
+      }
+      titleInput.value = '';
+      dateInput.value = '';
+      titleInput.focus();
+    });
+
     formSection.append(formTitle, form);
 
-    // Controls section (disabled on layout stage)
+    // Controls section (not implemented yet)
     const controlsSection = createElement('section', 'card');
     controlsSection.setAttribute('aria-labelledby', 'controls-title');
     const controlsTitle = createElement('h2', 'section-title', 'Поиск и фильтры');
@@ -197,7 +257,7 @@
     controls.append(searchField.wrapper, filterField.wrapper, sortField.wrapper);
     controlsSection.append(controlsTitle, controls);
 
-    // List section with static sample tasks
+    // List section
     const listSection = createElement('section', 'card');
     listSection.setAttribute('aria-labelledby', 'list-title');
 
@@ -205,25 +265,20 @@
     const listTitle = createElement('h2', 'section-title', 'Список задач');
     listTitle.id = 'list-title';
     listTitle.style.marginBottom = '0';
-    const counter = createElement('p', 'list-header__meta', 'Показано: 3 из 3 | Активных: 2 | Выполнено: 1');
-    listHeader.append(listTitle, counter);
 
-    const listEl = createElement('ul', 'task-list');
+    counterEl = createElement('p', 'list-header__meta', '');
+    listHeader.append(listTitle, counterEl);
+
+    listEl = createElement('ul', 'task-list');
     listEl.id = 'task-list';
     listEl.setAttribute('aria-label', 'Список задач');
-
-    const samples = [
-      { title: 'Подготовить отчёт по лабораторной работе', date: '2026-12-10', completed: false, overdue: false },
-      { title: 'Проверить домашнее задание', date: '2026-12-05', completed: true, overdue: false },
-      { title: 'Сдать проект', date: '2026-12-01', completed: false, overdue: true },
-    ];
-    samples.forEach((sample) => listEl.append(createStaticTask(sample)));
 
     listSection.append(listHeader, listEl);
 
     const footer = createElement(
       'footer',
       'footer',
+      'Этап 2 — добавление и удаление задач. Данные пока хранятся только в памяти.'
     );
 
     main.append(formSection, controlsSection, listSection);
@@ -234,6 +289,7 @@
   // ---------- Init ----------
   function init() {
     buildPage();
+    render();
   }
 
   if (document.readyState === 'loading') {
