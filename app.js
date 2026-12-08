@@ -62,6 +62,7 @@
 
   // ---------- State ----------
   let tasks = [];
+  let editingId = null;
 
   // ---------- DOM references ----------
   let listEl;
@@ -86,10 +87,40 @@
 
   function deleteTask(id) {
     tasks = tasks.filter((t) => t.id !== id);
+    if (editingId === id) editingId = null;
     tasks.forEach((task, index) => {
       task.order = index;
     });
     render();
+  }
+
+  function toggleTask(id) {
+    const task = tasks.find((t) => t.id === id);
+    if (!task) return;
+    task.completed = !task.completed;
+    render();
+  }
+
+  function startEdit(id) {
+    editingId = id;
+    render();
+  }
+
+  function cancelEdit() {
+    editingId = null;
+    render();
+  }
+
+  function saveEdit(id, newTitle, newDate) {
+    const task = tasks.find((t) => t.id === id);
+    if (!task) return false;
+    const trimmed = newTitle.trim();
+    if (!trimmed) return false;
+    task.title = trimmed;
+    task.date = newDate || '';
+    editingId = null;
+    render();
+    return true;
   }
 
   // ---------- Rendering ----------
@@ -121,33 +152,100 @@
     const li = createElement('li', 'task');
     li.dataset.id = task.id;
 
+    if (task.completed) li.classList.add('task--completed');
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'task__checkbox';
+    checkbox.checked = task.completed;
+    checkbox.id = `check-${task.id}`;
+    checkbox.setAttribute('aria-label', `Отметить задачу "${task.title}" как выполненную`);
+    checkbox.addEventListener('change', () => toggleTask(task.id));
+
     const content = createElement('div', 'task__content');
-    const title = createElement('p', 'task__title', task.title);
-    const meta = createElement('div', 'task__meta');
 
-    const dateSpan = createElement('span', 'task__date');
-    if (task.date) {
-      dateSpan.textContent = `Срок: ${formatDate(task.date)}`;
-      if (isOverdue(task.date, task.completed)) {
-        dateSpan.classList.add('task__date--overdue');
-        dateSpan.textContent += ' (просрочено)';
-      }
+    if (editingId === task.id) {
+      content.append(createEditForm(task));
     } else {
-      dateSpan.textContent = 'Без даты';
-      dateSpan.classList.add('task__date--empty');
-    }
-    meta.append(dateSpan);
+      const title = createElement('p', 'task__title', task.title);
+      const meta = createElement('div', 'task__meta');
 
-    content.append(title, meta);
+      const dateSpan = createElement('span', 'task__date');
+      if (task.date) {
+        dateSpan.textContent = `Срок: ${formatDate(task.date)}`;
+        if (isOverdue(task.date, task.completed)) {
+          dateSpan.classList.add('task__date--overdue');
+          dateSpan.textContent += ' (просрочено)';
+        }
+      } else {
+        dateSpan.textContent = 'Без даты';
+        dateSpan.classList.add('task__date--empty');
+      }
+      meta.append(dateSpan);
+
+      if (task.completed) {
+        meta.append(createElement('span', 'task__badge', 'Выполнено'));
+      }
+
+      content.append(title, meta);
+    }
 
     const actions = createElement('div', 'task__actions');
-    const deleteBtn = createElement('button', 'btn btn--danger btn--small', 'Удалить');
-    deleteBtn.type = 'button';
-    deleteBtn.addEventListener('click', () => deleteTask(task.id));
-    actions.append(deleteBtn);
+    if (editingId !== task.id) {
+      const editBtn = createElement('button', 'btn btn--secondary btn--small', 'Редактировать');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => startEdit(task.id));
 
-    li.append(content, actions);
+      const deleteBtn = createElement('button', 'btn btn--danger btn--small', 'Удалить');
+      deleteBtn.type = 'button';
+      deleteBtn.addEventListener('click', () => deleteTask(task.id));
+
+      actions.append(editBtn, deleteBtn);
+    }
+
+    li.append(checkbox, content, actions);
     return li;
+  }
+
+  function createEditForm(task) {
+    const form = createElement('form', 'task__edit-form');
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const ok = saveEdit(task.id, titleField.input.value, dateField.input.value);
+      if (!ok) {
+        titleField.input.focus();
+        titleField.input.setCustomValidity('Введите название задачи');
+        titleField.input.reportValidity();
+        titleField.input.addEventListener('input', () => titleField.input.setCustomValidity(''), { once: true });
+      }
+    });
+
+    const titleField = createLabeledInput({
+      id: `edit-title-${task.id}`,
+      labelText: 'Название',
+      type: 'text',
+      value: task.title,
+      placeholder: 'Название задачи',
+      required: true,
+    });
+    titleField.input.setAttribute('maxlength', '120');
+
+    const dateField = createLabeledInput({
+      id: `edit-date-${task.id}`,
+      labelText: 'Дата',
+      type: 'date',
+      value: task.date,
+    });
+
+    const saveBtn = createElement('button', 'btn btn--primary btn--small', 'Сохранить');
+    saveBtn.type = 'submit';
+
+    const cancelBtn = createElement('button', 'btn btn--secondary btn--small', 'Отмена');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', () => cancelEdit());
+
+    form.append(titleField.wrapper, dateField.wrapper, saveBtn, cancelBtn);
+    return form;
   }
 
   // ---------- Page building ----------
@@ -278,7 +376,7 @@
     const footer = createElement(
       'footer',
       'footer',
-      'Этап 2 — добавление и удаление задач. Данные пока хранятся только в памяти.'
+      'Этап 3 — редактирование задач и отметка выполнения. Данные пока хранятся только в памяти.'
     );
 
     main.append(formSection, controlsSection, listSection);
