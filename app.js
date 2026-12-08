@@ -62,6 +62,9 @@
 
   // ---------- State ----------
   let tasks = [];
+  let filterStatus = 'all'; // all | active | completed
+  let sortBy = 'manual'; // manual | date-asc | date-desc
+  let searchQuery = '';
   let editingId = null;
 
   // ---------- DOM references ----------
@@ -69,8 +72,46 @@
   let counterEl;
   let titleInput;
   let dateInput;
+  let searchInput;
+  let filterSelect;
+  let sortSelect;
 
   // ---------- Core logic ----------
+  function getVisibleTasks() {
+    const query = searchQuery.trim().toLowerCase();
+    let result = tasks.slice();
+
+    if (filterStatus === 'active') {
+      result = result.filter((t) => !t.completed);
+    } else if (filterStatus === 'completed') {
+      result = result.filter((t) => t.completed);
+    }
+
+    if (query) {
+      result = result.filter((t) => t.title.toLowerCase().includes(query));
+    }
+
+    if (sortBy === 'date-asc') {
+      result.sort((a, b) => compareDates(a.date, b.date, true));
+    } else if (sortBy === 'date-desc') {
+      result.sort((a, b) => compareDates(a.date, b.date, false));
+    } else {
+      result.sort((a, b) => a.order - b.order);
+    }
+
+    return result;
+  }
+
+  function compareDates(aDate, bDate, ascending) {
+    // Empty dates go to the end in both modes.
+    if (!aDate && !bDate) return 0;
+    if (!aDate) return 1;
+    if (!bDate) return -1;
+    if (aDate === bDate) return 0;
+    if (ascending) return aDate < bDate ? -1 : 1;
+    return aDate > bDate ? -1 : 1;
+  }
+
   function addTask(title, date) {
     const trimmed = title.trim();
     if (!trimmed) return false;
@@ -132,18 +173,24 @@
   function renderCounter() {
     const total = tasks.length;
     const completed = tasks.filter((t) => t.completed).length;
-    counterEl.textContent = `Показано: ${total} из ${total} | Активных: ${total - completed} | Выполнено: ${completed}`;
+    const visible = getVisibleTasks().length;
+    counterEl.textContent = `Показано: ${visible} из ${total} | Активных: ${total - completed} | Выполнено: ${completed}`;
   }
 
   function renderList() {
     listEl.innerHTML = '';
+    const visibleTasks = getVisibleTasks();
 
-    if (tasks.length === 0) {
-      listEl.append(createElement('li', 'task-list__empty', 'Список задач пуст. Добавьте первую задачу.'));
+    if (visibleTasks.length === 0) {
+      const empty = createElement('li', 'task-list__empty');
+      empty.textContent = tasks.length === 0
+        ? 'Список задач пуст. Добавьте первую задачу.'
+        : 'По выбранным условиям задач не найдено.';
+      listEl.append(empty);
       return;
     }
 
-    tasks.forEach((task) => {
+    visibleTasks.forEach((task) => {
       listEl.append(createTaskItem(task));
     });
   }
@@ -310,7 +357,7 @@
 
     formSection.append(formTitle, form);
 
-    // Controls section (not implemented yet)
+    // Controls section
     const controlsSection = createElement('section', 'card');
     controlsSection.setAttribute('aria-labelledby', 'controls-title');
     const controlsTitle = createElement('h2', 'section-title', 'Поиск и фильтры');
@@ -326,31 +373,43 @@
       placeholder: 'Введите часть названия...',
     });
     searchField.wrapper.classList.add('controls__search');
-    searchField.input.disabled = true;
+    searchInput = searchField.input;
+    searchInput.addEventListener('input', (e) => {
+      searchQuery = e.target.value;
+      render();
+    });
 
     const filterField = createLabeledSelect({
       id: 'filter-status',
       labelText: 'Статус',
-      value: 'all',
+      value: filterStatus,
       options: [
         { value: 'all', label: 'Все задачи' },
         { value: 'active', label: 'Невыполненные' },
         { value: 'completed', label: 'Выполненные' },
       ],
     });
-    filterField.select.disabled = true;
+    filterSelect = filterField.select;
+    filterSelect.addEventListener('change', (e) => {
+      filterStatus = e.target.value;
+      render();
+    });
 
     const sortField = createLabeledSelect({
       id: 'sort-by',
       labelText: 'Сортировка по дате',
-      value: 'manual',
+      value: sortBy,
       options: [
         { value: 'manual', label: 'По порядку добавления' },
         { value: 'date-asc', label: 'Сначала ранние' },
         { value: 'date-desc', label: 'Сначала поздние' },
       ],
     });
-    sortField.select.disabled = true;
+    sortSelect = sortField.select;
+    sortSelect.addEventListener('change', (e) => {
+      sortBy = e.target.value;
+      render();
+    });
 
     controls.append(searchField.wrapper, filterField.wrapper, sortField.wrapper);
     controlsSection.append(controlsTitle, controls);
@@ -376,7 +435,7 @@
     const footer = createElement(
       'footer',
       'footer',
-      'Этап 3 — редактирование задач и отметка выполнения. Данные пока хранятся только в памяти.'
+      'Этап 4 — сортировка по дате, фильтрация по статусу и поиск по названию.'
     );
 
     main.append(formSection, controlsSection, listSection);
