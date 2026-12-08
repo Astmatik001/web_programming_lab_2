@@ -34,6 +34,29 @@
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
   }
 
+  function normalizeOrders() {
+    tasks.sort((a, b) => a.order - b.order);
+    tasks.forEach((task, index) => {
+      task.order = index;
+    });
+  }
+
+  function formatDate(dateStr) {
+    if (!dateStr) return '';
+    const parts = dateStr.split('-');
+    if (parts.length !== 3) return dateStr;
+    const [year, month, day] = parts;
+    return `${day}.${month}.${year}`;
+  }
+
+  function isOverdue(dateStr, completed) {
+    if (!dateStr || completed) return false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const due = new Date(dateStr + 'T00:00:00');
+    return due < today;
+  }
+
   function createElement(tag, className, text) {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -41,11 +64,11 @@
     return el;
   }
 
-  function createLabeledInput({ id, labelText, type, value, placeholder, required }) {
+  function createLabeledInput({ id, labelText, type, value, placeholder, required, className }) {
     const wrapper = createElement('div', 'field');
     const label = createElement('label', 'field__label', labelText);
     label.setAttribute('for', id);
-    const input = createElement('input', 'field__input');
+    const input = createElement('input', 'field__input' + (className ? ' ' + className : ''));
     input.type = type;
     input.id = id;
     input.value = value || '';
@@ -72,37 +95,22 @@
     return { wrapper, select, label };
   }
 
-  function formatDate(dateStr) {
-    if (!dateStr) return '';
-    const parts = dateStr.split('-');
-    if (parts.length !== 3) return dateStr;
-    const [year, month, day] = parts;
-    return `${day}.${month}.${year}`;
-  }
-
-  function isOverdue(dateStr, completed) {
-    if (!dateStr || completed) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const due = new Date(dateStr + 'T00:00:00');
-    return due < today;
-  }
-
   // ---------- State ----------
   let tasks = loadTasks();
   let filterStatus = 'all'; // all | active | completed
   let sortBy = 'manual'; // manual | date-asc | date-desc
   let searchQuery = '';
   let editingId = null;
+  let dragTaskId = null;
 
   // ---------- DOM references ----------
   let listEl;
   let counterEl;
-  let titleInput;
-  let dateInput;
   let searchInput;
   let filterSelect;
   let sortSelect;
+  let titleInput;
+  let dateInput;
 
   // ---------- Core logic ----------
   function getVisibleTasks() {
@@ -143,13 +151,15 @@
   function addTask(title, date) {
     const trimmed = title.trim();
     if (!trimmed) return false;
-    tasks.push({
+    const maxOrder = tasks.reduce((max, t) => Math.max(max, t.order), -1);
+    const task = {
       id: generateId(),
       title: trimmed,
       date: date || '',
       completed: false,
-      order: tasks.length,
-    });
+      order: maxOrder + 1,
+    };
+    tasks.push(task);
     saveTasks();
     render();
     return true;
@@ -158,9 +168,7 @@
   function deleteTask(id) {
     tasks = tasks.filter((t) => t.id !== id);
     if (editingId === id) editingId = null;
-    tasks.forEach((task, index) => {
-      task.order = index;
-    });
+    normalizeOrders();
     saveTasks();
     render();
   }
@@ -196,6 +204,73 @@
     return true;
   }
 
+  function syncManualOrderToVisible() {
+    // Rebuild the full manual order so that currently visible tasks appear
+    // in the order they are shown, while hidden tasks keep their relative positions.
+    const visible = getVisibleTasks();
+    normalizeOrders();
+    const allManual = tasks.slice().sort((a, b) => a.order - b.order);
+    const visibleIds = new Set(visible.map((t) => t.id));
+    let vIndex = 0;
+    const merged = allManual.map((t) => {
+      if (visibleIds.has(t.id)) {
+        const next = visible[vIndex];
+        vIndex += 1;
+        return next;
+      }
+      return t;
+    });
+    tasks = merged;
+    tasks.forEach((t, i) => { t.order = i; });
+  }
+
+  function reorderTasks(draggedId, targetId) {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+
+    // If the user drags while viewing a sorted/filtered list, lock in the
+    // currently visible order as the new manual order first.
+    if (sortBy !== 'manual' || filterStatus !== 'all' || searchQuery.trim()) {
+      syncManualOrderToVisible();
+    }
+
+    normalizeOrders();
+    const ordered = tasks.slice().sort((a, b) => a.order - b.order);
+    const fromIndex = ordered.findIndex((t) => t.id === draggedId);
+    const toIndex = ordered.findIndex((t) => t.id === targetId);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const [moved] = ordered.splice(fromIndex, 1);
+    ordered.splice(toIndex, 0, moved);
+    ordered.forEach((task, index) => {
+      task.order = index;
+    });
+    tasks = ordered;
+
+    sortBy = 'manual';
+    if (sortSelect) sortSelect.value = 'manual';
+    saveTasks();
+    render();
+  }
+
+  function moveTaskToEnd(draggedId) {
+    if (!draggedId) return;
+    if (sortBy !== 'manual' || filterStatus !== 'all' || searchQuery.trim()) {
+      syncManualOrderToVisible();
+    }
+    normalizeOrders();
+    const ordered = tasks.slice().sort((a, b) => a.order - b.order);
+    const fromIndex = ordered.findIndex((t) => t.id === draggedId);
+    if (fromIndex === -1) return;
+    const [moved] = ordered.splice(fromIndex, 1);
+    ordered.push(moved);
+    ordered.forEach((task, index) => { task.order = index; });
+    tasks = ordered;
+    sortBy = 'manual';
+    if (sortSelect) sortSelect.value = 'manual';
+    saveTasks();
+    render();
+  }
+
   // ---------- Rendering ----------
   function render() {
     renderList();
@@ -205,8 +280,9 @@
   function renderCounter() {
     const total = tasks.length;
     const completed = tasks.filter((t) => t.completed).length;
+    const active = total - completed;
     const visible = getVisibleTasks().length;
-    counterEl.textContent = `Показано: ${visible} из ${total} | Активных: ${total - completed} | Выполнено: ${completed}`;
+    counterEl.textContent = `Показано: ${visible} из ${total} | Активных: ${active} | Выполнено: ${completed}`;
   }
 
   function renderList() {
@@ -230,8 +306,18 @@
   function createTaskItem(task) {
     const li = createElement('li', 'task');
     li.dataset.id = task.id;
+    li.draggable = editingId !== task.id;
 
     if (task.completed) li.classList.add('task--completed');
+    if (dragTaskId === task.id) li.classList.add('task--dragging');
+
+    const handle = createElement('button', 'task__drag-handle', '⋮⋮');
+    handle.type = 'button';
+    handle.title = 'Перетащите для изменения порядка';
+    handle.setAttribute('aria-label', 'Перетащить задачу');
+    handle.addEventListener('mousedown', () => {
+      li.draggable = editingId !== task.id;
+    });
 
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
@@ -263,7 +349,8 @@
       meta.append(dateSpan);
 
       if (task.completed) {
-        meta.append(createElement('span', 'task__badge', 'Выполнено'));
+        const badge = createElement('span', 'task__badge', 'Выполнено');
+        meta.append(badge);
       }
 
       content.append(title, meta);
@@ -282,7 +369,54 @@
       actions.append(editBtn, deleteBtn);
     }
 
-    li.append(checkbox, content, actions);
+    li.append(handle, checkbox, content, actions);
+
+    li.addEventListener('dragstart', (e) => {
+      if (editingId === task.id) {
+        e.preventDefault();
+        return;
+      }
+      dragTaskId = task.id;
+      li.classList.add('task--dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try {
+        e.dataTransfer.setData('text/plain', task.id);
+      } catch (err) {
+        // Ignore browser-specific errors.
+      }
+    });
+
+    li.addEventListener('dragend', () => {
+      dragTaskId = null;
+      li.classList.remove('task--dragging');
+      listEl.querySelectorAll('.task--drag-over').forEach((el) => el.classList.remove('task--drag-over'));
+    });
+
+    li.addEventListener('dragover', (e) => {
+      if (!dragTaskId || dragTaskId === task.id) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      li.classList.add('task--drag-over');
+    });
+
+    li.addEventListener('dragleave', (e) => {
+      if (!li.contains(e.relatedTarget)) {
+        li.classList.remove('task--drag-over');
+      }
+    });
+
+    li.addEventListener('drop', (e) => {
+      e.preventDefault();
+      li.classList.remove('task--drag-over');
+      const sourceId = dragTaskId || (() => {
+        try { return e.dataTransfer.getData('text/plain'); } catch (err) { return ''; }
+      })();
+      if (sourceId && sourceId !== task.id) {
+        reorderTasks(sourceId, task.id);
+      }
+      dragTaskId = null;
+    });
+
     return li;
   }
 
@@ -329,6 +463,7 @@
 
   // ---------- Page building ----------
   function buildPage() {
+    // Inject stylesheet (HTML keeps only base skeleton + script connection).
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = 'style.css';
@@ -337,10 +472,9 @@
     const page = createElement('div', 'page');
 
     const header = createElement('header', 'header');
-    header.append(
-      createElement('h1', 'header__title', 'To-Do List'),
-      createElement('p', 'header__subtitle', 'Планируйте задачи, отслеживайте прогресс и держите всё под контролем.')
-    );
+    const title = createElement('h1', 'header__title', 'To-Do List');
+    const subtitle = createElement('p', 'header__subtitle', 'Планируйте задачи, отслеживайте прогресс и держите всё под контролем.');
+    header.append(title, subtitle);
 
     const main = createElement('main', 'main');
 
@@ -351,7 +485,6 @@
     formTitle.id = 'add-task-title';
 
     const form = createElement('form', 'todo-form');
-
     const titleField = createLabeledInput({
       id: 'task-title',
       labelText: 'Название задачи',
@@ -432,7 +565,7 @@
       labelText: 'Сортировка по дате',
       value: sortBy,
       options: [
-        { value: 'manual', label: 'По порядку добавления' },
+        { value: 'manual', label: 'Вручную (drag-and-drop)' },
         { value: 'date-asc', label: 'Сначала ранние' },
         { value: 'date-desc', label: 'Сначала поздние' },
       ],
@@ -462,13 +595,25 @@
     listEl.id = 'task-list';
     listEl.setAttribute('aria-label', 'Список задач');
 
+    listEl.addEventListener('dragover', (e) => {
+      if (!dragTaskId) return;
+      if (e.target === listEl) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }
+    });
+    listEl.addEventListener('drop', (e) => {
+      if (e.target !== listEl) return;
+      e.preventDefault();
+      if (!dragTaskId) return;
+      moveTaskToEnd(dragTaskId);
+      dragTaskId = null;
+    });
+
     listSection.append(listHeader, listEl);
 
-    const footer = createElement(
-      'footer',
-      'footer',
-      'Этап 5 — задачи сохраняются в localStorage и восстанавливаются при загрузке страницы.'
-    );
+    const footer = createElement('footer', 'footer');
+    footer.textContent = 'Данные сохраняются автоматически в localStorage вашего браузера.';
 
     main.append(formSection, controlsSection, listSection);
     page.append(header, main, footer);
