@@ -389,6 +389,7 @@
     li.addEventListener('dragend', () => {
       dragTaskId = null;
       li.classList.remove('task--dragging');
+      listEl.querySelectorAll('.task--dragging').forEach((el) => el.classList.remove('task--dragging'));
       listEl.querySelectorAll('.task--drag-over').forEach((el) => el.classList.remove('task--drag-over'));
     });
 
@@ -411,10 +412,10 @@
       const sourceId = dragTaskId || (() => {
         try { return e.dataTransfer.getData('text/plain'); } catch (err) { return ''; }
       })();
+      dragTaskId = null;
       if (sourceId && sourceId !== task.id) {
         reorderTasks(sourceId, task.id);
       }
-      dragTaskId = null;
     });
 
     return li;
@@ -606,8 +607,9 @@
       if (e.target !== listEl) return;
       e.preventDefault();
       if (!dragTaskId) return;
-      moveTaskToEnd(dragTaskId);
+      const sourceId = dragTaskId;
       dragTaskId = null;
+      moveTaskToEnd(sourceId);
     });
 
     listSection.append(listHeader, listEl);
